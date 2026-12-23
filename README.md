@@ -29,6 +29,13 @@ no `re` import (loading `re` costs more CPU than decoding a small input):
    C, and a single `join` assembles the answer. `mul` comes from
    `_operator`, the C module behind `operator`, to avoid importing the
    pure-Python `operator` wrapper on every timed run.
+4. When every count is a single digit, steps 1–2's split/cache pass is
+   skipped: each pair is one letter plus at least one digit, so a body
+   of exactly `2 * pairs` characters proves every count has one digit.
+   The digit bytes are then isolated with one `bytes.translate` and
+   `map(sub, digits, b"0" * pairs)` converts them to ints in C.
+   Detection is two `endswith` checks, so mixed-width inputs (both
+   large public examples) pay nothing measurable for it.
 
 ## Benchmark
 
@@ -47,6 +54,15 @@ runs Python 3.13):
 The count cache is the biggest single win (about 30%): `int()` parsing
 dominates the plain translate/split method, and caching removes it for
 all but the few hundred distinct count values.
+
+A later revision added the single-digit fast path (step 4) after
+re-profiling: a full-bytes pipeline, pre-seeding the count cache,
+`str.__mul__`, `starmap`, a repeated-string cache, and `os.writev`
+were all tried and were neutral or slower, so none were kept. Same
+session, interleaved best-of-15: p1 7.3 ms before and after, p2 9.3 ms
+before and after (both mixed-width, fast path not taken), and a
+synthetic 100,000-pair all-single-digit input 8.4 ms → 7.5 ms
+(about 11% faster).
 
 All six public examples in the kit (including the 1,000,000-letter
 single-pair case and the 100,000-pair full-size case) reproduce the

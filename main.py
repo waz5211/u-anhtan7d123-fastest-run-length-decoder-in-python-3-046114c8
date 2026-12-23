@@ -17,6 +17,13 @@ Speed notes (entries are ranked by least CPU time):
   100,000-pair line), so they are parsed once and cached in a dict;
   ``map`` with the dict's ``__getitem__`` converts every count in C,
   and ``__missing__`` parses and stores each new count on first sight.
+* When every count is a single digit the split/cache pass is skipped
+  entirely: that case is detected by length alone (each pair is one
+  letter plus at least one digit, so a body of exactly ``2 * pairs``
+  characters means every count has exactly one digit), the digit bytes
+  are isolated with one ``bytes.translate``, and ``map(sub, digits,
+  b"0" * pairs)`` turns them into ints in C.  Detection is two
+  ``endswith`` checks, so mixed-width inputs pay nothing for it.
 * ``map(mul, letters, counts)`` repeats each letter its count of times
   in C, and one ``join`` assembles the answer.  ``mul`` is taken from
   ``_operator``, the C module behind ``operator``, to avoid importing
@@ -24,7 +31,7 @@ Speed notes (entries are ranked by least CPU time):
 """
 
 from os import listdir, makedirs
-from _operator import mul
+from _operator import mul, sub
 
 # Translate tables, keyed by code point.
 _DELETE_DIGITS = dict.fromkeys(range(48, 58))  # '0'-'9' -> deleted
@@ -45,18 +52,28 @@ class _CountCache(dict):
 def main():
     name = listdir("/input")[0]
     with open("/input/" + name, "rb") as handle:
-        line = handle.read().decode()
+        raw = handle.read()
+    line = raw.decode()
+    letters = line.translate(_DELETE_DIGITS)
 
-    cache = _CountCache()
-    decoded = "".join(
-        map(
-            mul,
-            line.translate(_DELETE_DIGITS),
-            map(cache.__getitem__, line.translate(_LETTER_TO_SPACE).split()),
+    # Body length without the line ending (LF or CRLF).  Each pair is
+    # one letter plus at least one digit, so body == 2 * pairs holds
+    # exactly when every count is a single digit.
+    body = len(line) - line.endswith("\n") - line.endswith("\r\n")
+    if body == 2 * len(letters):
+        digits = raw.translate(None, b"abcdefghijklmnopqrstuvwxyz\n\r")
+        decoded = "".join(map(mul, letters, map(sub, digits, b"0" * len(letters))))
+    else:
+        cache = _CountCache()
+        decoded = "".join(
+            map(
+                mul,
+                letters,
+                map(cache.__getitem__, line.translate(_LETTER_TO_SPACE).split()),
+            )
         )
-    )
 
-    stem = name.rsplit(".", 1)[0] if "." in name else name
+    stem = name.removesuffix(".in")
     try:
         out = open("/output/" + stem + ".out", "wb")
     except FileNotFoundError:
